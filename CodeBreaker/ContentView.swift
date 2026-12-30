@@ -1,76 +1,123 @@
-//
-//  ContentView.swift
-//  CodeBreaker
-//
-//  Created by Barbara Lyakisheva on 1/15/26.
-// updated: 1/16/26
-
 import SwiftUI
 
 struct ContentView: View {
+    @State private var game = CodeBreakerGame()
+    @State private var selection: [PegColor?] = Array(repeating: nil, count: 4)
+
     var body: some View {
-        
-        //arranging all game rows veritcally with 35 points of spacing
-        VStack(spacing: 35){
-            
-            //row 1
-            pegs(colors: [.primary,.primary,.primary], feedback: [.exact, .inexact, .inexact])
-            
-            //row 2
-            pegs(colors: [.primary, .primary, .primary], feedback: [.exact, .nomatch, .nomatch])
-            
-            //row 3
-            pegs(colors: [.primary, .primary, .primary, .primary], feedback: [.exact, .inexact, .exact, .inexact])
-            
-            //row 4
-            pegs(colors: [.primary, .primary, .primary, .primary], feedback: [.exact, .inexact, .exact, .nomatch])
-            
-            //row 5
-            pegs(colors: [.primary, .primary, .primary, .primary], feedback: [.exact, .nomatch, .inexact, .nomatch])
-            
-            //row 6
-            pegs(colors: [.primary, .primary, .primary, .primary, .primary, .primary], feedback: [.exact, .exact, .nomatch, .exact, .inexact, .nomatch])
-            
-            //row 7
-            pegs(colors: [.primary, .primary, .primary, .primary, .primary, .primary], feedback: [.exact, .exact, .inexact, .exact, .inexact, .inexact])
-            
-            //row 8
-            pegs(colors: [.primary, .primary, .primary, .primary, .primary], feedback: [.exact, .inexact, .inexact, .exact, .inexact])
-            
-            //row 9
-            pegs(colors: [.primary, .primary, .primary, .primary, .primary], feedback: [.exact, .inexact, .nomatch, .inexact, .nomatch])
-        }
-        
-        //adding padding around the edges
-        .padding(20)
-        
-        //adding width and alingment
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    Text("Code Breaker").font(.largeTitle.bold())
+                    Text("Find the four-color code in ten guesses. Colors can repeat.")
+                        .foregroundStyle(.secondary)
+                    Text("Filled = exact. Outline = misplaced. Faint = unmatched. Feedback does not show positions.")
+                        .font(.callout)
 
-    //helper function that creates a single row
-    //parameters: colors - array of color values, feedback - array of match values that represent the feedback for a guess
-    //return - view containing the colored pegs and their corresponding feedback indicators
-    func pegs(colors: Array<Color>, feedback: Array<Match>) -> some View{
-        //arranging the pegs horizontally with the hstack
-        HStack(spacing: 10) {
-            //looping through all indicies in the colors array and creating a circle for each peg color
-            ForEach(colors.indices, id:\.self){
-                index in
-                //creating a circle shape for each peg
-                Circle()
-                    //set the size to 45x45
-                    .frame(width: 45, height: 45)
-                    //color the circle with the color from the colors array at that index
-                    .foregroundStyle(colors[index])
+                    ForEach(game.guesses) { guess in
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Guess \(guess.id)").font(.headline)
+                            GuessRow(colors: guess.colors)
+                            MatchMarkers(matches: guess.feedback).frame(width: 60)
+                        }
+                        .padding()
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
+                    }
+
+                    VStack(alignment: .leading, spacing: 16) {
+                        if game.status == .playing {
+                            Text("\(game.remainingAttempts) attempts remaining").font(.headline)
+                            Text("Tap each peg to choose or change its color.").font(.callout)
+                            LazyVGrid(columns: pegColumns, spacing: 8) {
+                                ForEach(selection.indices, id: \.self) { index in
+                                    Menu {
+                                        ForEach(PegColor.allCases, id: \.self) { color in
+                                            Button(color.rawValue.capitalized) { selection[index] = color }
+                                        }
+                                    } label: {
+                                        PegView(color: selection[index], placeholder: "\(index + 1)")
+                                    }
+                                    .accessibilityLabel("Peg \(index + 1), \(selection[index]?.rawValue ?? "empty")")
+                                    .accessibilityHint("Choose a color")
+                                }
+                            }
+                            Button("Submit Guess") {
+                                if game.submit(selection.compactMap { $0 }) {
+                                    selection = Array(repeating: nil, count: 4)
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(selection.contains { $0 == nil })
+                        } else {
+                            Text(game.status == .won ? "You cracked the code!" : "No attempts left")
+                                .font(.title2.bold())
+                            Text("The code was:")
+                            if let code = game.revealedCode { GuessRow(colors: code) }
+                        }
+
+                        Button("New Game") {
+                            game = CodeBreakerGame()
+                            selection = Array(repeating: nil, count: 4)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .id("controls")
+                }
+                .padding()
+                .frame(maxWidth: 520, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
-            //display the feedback indicators for that specific row
-            //pass the feedback array to matchMarkers which will display the appropriate circles
-            MatchMarkers(matches: feedback)
+            .onChange(of: game.guesses.count) {
+                withAnimation { proxy.scrollTo("controls", anchor: .bottom) }
             }
         }
     }
+}
 
-    #Preview {
-        ContentView()
+private let pegColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+
+private struct GuessRow: View {
+    let colors: [PegColor]
+    var body: some View {
+        LazyVGrid(columns: pegColumns, spacing: 8) {
+            ForEach(colors.indices, id: \.self) { index in
+                PegView(color: colors[index])
+            }
+        }
     }
+}
+
+private struct PegView: View {
+    let color: PegColor?
+    var placeholder = "?"
+
+    var body: some View {
+        Circle()
+            .fill(color?.displayColor ?? Color.secondary.opacity(0.1))
+            .overlay { Circle().strokeBorder(.primary.opacity(0.3)) }
+            .overlay {
+                Text(color.map { String($0.rawValue.prefix(1)).uppercased() } ?? placeholder)
+                    .font(.headline)
+                    .foregroundStyle(color == nil ? Color.primary : (color == .blue || color == .purple ? Color.white : Color.black))
+            }
+            .frame(maxWidth: 52)
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .accessibilityLabel(color?.rawValue ?? "Empty peg")
+    }
+}
+
+private extension PegColor {
+    var displayColor: Color {
+        switch self {
+        case .red: .red
+        case .orange: .orange
+        case .yellow: .yellow
+        case .green: .green
+        case .blue: .blue
+        case .purple: .purple
+        }
+    }
+}
+
+#Preview { ContentView() }
